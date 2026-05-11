@@ -1,4 +1,4 @@
-@OrderingService_HostAddress = http://localhost:5147
+@OrderingService_HostAddress = http://localhost:5000
 
 GET {{OrderingService_HostAddress}}/weatherforecast/
 Accept: application/json

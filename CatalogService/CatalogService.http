@@ -1,4 +1,4 @@
-@CatalogService_HostAddress = http://localhost:5124
+@CatalogService_HostAddress = http://localhost:5001
 
 GET {{CatalogService_HostAddress}}/weatherforecast/
 Accept: application/json

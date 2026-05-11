@@ -2,7 +2,7 @@
 using MySqlConnector;
 using Dapper;
 using OrderingService.Models;
-using System.Net.Http;
+using System.Text.Json;
 
 namespace OrderingService.Controllers;
 
@@ -11,36 +11,30 @@ namespace OrderingService.Controllers;
 public class OrdersController : ControllerBase
 {
     private readonly IConfiguration _config;
-    private readonly HttpClient _httpClient;
+    private readonly IHttpClientFactory _clientFactory;
     private readonly string _connectionString;
 
-    public OrdersController(IConfiguration config)
+    public OrdersController(IConfiguration config, IHttpClientFactory clientFactory)
     {
         _config = config;
-
-        // Bỏ qua SSL certificate errors
-        var handler = new HttpClientHandler();
-        handler.ServerCertificateCustomValidationCallback = (sender, cert, chain, sslPolicyErrors) => true;
-        _httpClient = new HttpClient(handler);
-
+        _clientFactory = clientFactory;
         _connectionString = _config.GetConnectionString("MariaDBConnection")
-            ?? "Server=localhost;Port=3306;Database=OrderingDB;Uid=root;Pwd=123456;";
+            ?? "Server=localhost;Port=3306;Database=OrderingDB;Uid=root;Pwd=;";
     }
 
     [HttpPost]
     public async Task<IActionResult> CreateOrder(int userId, int courseId)
     {
-        var identityUrl = _config["ServiceUrls:IdentityService"] ?? "https://localhost:5002";
-        var catalogUrl = _config["ServiceUrls:CatalogService"] ?? "https://localhost:5001";
+        var client = _clientFactory.CreateClient();
         var errors = new List<string>();
 
-        // 1. Kiểm tra User
+        var identityUrl = _config["ServiceUrls:IdentityService"] ?? "https://localhost:5002";
         try
         {
-            var userResponse = await _httpClient.GetAsync($"{identityUrl}/api/users/{userId}");
+            var userResponse = await client.GetAsync($"{identityUrl}/api/users/{userId}");
             if (!userResponse.IsSuccessStatusCode)
             {
-                errors.Add($"User không tồn tại (Status: {userResponse.StatusCode})");
+                errors.Add("User không tồn tại hoặc Identity Service trả về lỗi");
             }
         }
         catch (Exception ex)
@@ -48,13 +42,13 @@ public class OrdersController : ControllerBase
             errors.Add($"Không thể kết nối đến Identity Service: {ex.Message}");
         }
 
-        // 2. Kiểm tra Khóa học
+        var catalogUrl = _config["ServiceUrls:CatalogService"] ?? "https://localhost:5001";
         try
         {
-            var courseResponse = await _httpClient.GetAsync($"{catalogUrl}/api/courses/{courseId}");
+            var courseResponse = await client.GetAsync($"{catalogUrl}/api/courses/{courseId}");
             if (!courseResponse.IsSuccessStatusCode)
             {
-                errors.Add($"Khóa học không tồn tại (Status: {courseResponse.StatusCode})");
+                errors.Add("Khóa học không tồn tại hoặc Catalog Service trả về lỗi");
             }
         }
         catch (Exception ex)
@@ -67,7 +61,7 @@ public class OrdersController : ControllerBase
             return BadRequest(new { Errors = errors });
         }
 
-        // 3. Lưu đơn hàng
+        // 3. Lưu đơn hàng vào OrderingDB
         using var connection = new MySqlConnection(_connectionString);
         var orderId = await connection.ExecuteScalarAsync<int>(
             @"INSERT INTO Orders (UserId, CourseId, OrderDate) 
@@ -78,7 +72,15 @@ public class OrdersController : ControllerBase
         return Ok(new
         {
             OrderId = orderId,
-            Message = $"Đăng ký khóa học thành công!"
+            Message = $"Đăng ký khóa học thành công! (UserId={userId}, CourseId={courseId})"
         });
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> GetAllOrders()
+    {
+        using var connection = new MySqlConnection(_connectionString);
+        var orders = await connection.QueryAsync<Order>("SELECT Id, UserId, CourseId, OrderDate FROM Orders");
+        return Ok(orders);
     }
 }
